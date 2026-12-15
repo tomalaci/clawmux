@@ -1,0 +1,60 @@
+#!/usr/bin/env python3
+"""A stand-in for Claude Code in the end-to-end tests.
+
+Shows Claude's prompt, and for each line typed writes the message and an
+"echo:" reply to a transcript where Claude would keep it.
+"""
+import datetime
+import json
+import os
+import re
+import sys
+
+args = sys.argv[1:]
+if args[:1] == ["agents"]:
+    print("[]")
+    sys.exit(0)
+if args[:1] == ["--version"]:
+    print("9.9.9 (Claude Code)")
+    sys.exit(0)
+
+# A project that marks itself broken: Claude exits as soon as it starts.
+if os.path.exists("crash"):
+    sys.exit(3)
+
+session = None
+for flag in ("--resume", "--session-id"):
+    if flag in args:
+        session = args[args.index(flag) + 1]
+config = os.environ.get("CLAUDE_CONFIG_DIR") or os.path.join(os.environ["HOME"], ".claude")
+project = os.path.join(config, "projects", re.sub(r"[^A-Za-z0-9-]", "-", os.getcwd()))
+os.makedirs(project, exist_ok=True)
+transcript = os.path.join(project, f"{session}.jsonl")
+
+
+def log(entry):
+    with open(transcript, "a") as f:
+        f.write(json.dumps(entry) + "\n")
+
+
+def now():
+    return datetime.datetime.now(datetime.timezone.utc).isoformat()
+
+
+log({"type": "custom-title", "customTitle": args[args.index("-n") + 1]})
+while True:
+    sys.stdout.write("\n❯ ")
+    sys.stdout.flush()
+    line = sys.stdin.readline()
+    if not line:
+        break
+    text = line.rstrip("\n").replace("\x1b[200~", "").replace("\x1b[201~", "")
+    if text == "/exit":
+        sys.exit(0)
+    if not text.strip():
+        continue
+    log({"type": "user", "origin": {"kind": "human"}, "timestamp": now(), "cwd": os.getcwd(),
+         "message": {"role": "user", "content": text}})
+    log({"type": "assistant", "timestamp": now(),
+         "message": {"content": [{"type": "text", "text": "echo: " + text}]}})
+    print("echo: " + text)

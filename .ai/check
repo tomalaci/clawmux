@@ -1,0 +1,28 @@
+#!/usr/bin/env -S uv run --script
+# /// script
+# requires-python = ">=3.11"
+# ///
+"""Formatting, lints and tests, run before an agent reports work done."""
+
+import subprocess
+import sys
+
+STEPS = [
+    ["cargo", "fmt", "--check"],
+    ["cargo", "clippy", "--all-targets", "--locked", "--", "-D", "warnings"],
+    ["cargo", "test", "--locked"],
+]
+
+
+def main() -> int:
+    for step in STEPS:
+        command = ["nix", "develop", "--command", *step]
+        print("$", " ".join(step), flush=True)
+        if subprocess.run(command).returncode != 0:
+            print(f"failed: {' '.join(step)}", file=sys.stderr)
+            return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
