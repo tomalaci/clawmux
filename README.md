@@ -12,7 +12,7 @@ clawmux is not made by Anthropic. It runs the `claude` command you already have 
 cargo install clawmux
 ```
 
-clawmux needs `tmux` and `claude` on `PATH`. Nix users can run `nix run github:tomalaci/clawmux`, or use the flake's `packages.<system>.default`.
+clawmux runs on Linux, including WSL2 on Windows, and should work on macOS; native Windows is not supported. It needs `tmux` and `claude` on `PATH`. Nix users can run `nix run github:tomalaci/clawmux`, or use the flake's `packages.<system>.default`.
 
 ## Sessions
 

@@ -188,10 +188,7 @@ pub fn create(config: &Config, new: NewSession) -> Result<()> {
             let (id, dir) = adopt_conversation(id, workdir, &config_dir)?;
             (id, Some(dir))
         }
-        None => (
-            uuid::Uuid::new_v4().to_string(),
-            workdir.map(str::to_string),
-        ),
+        None => (crate::id::new()?, workdir.map(str::to_string)),
     };
     let used: Vec<String> = claude::names_in_use(name, &config_dir)
         .into_iter()
@@ -239,9 +236,7 @@ fn adopt_conversation(
     workdir: Option<&str>,
     config_dir: &Path,
 ) -> Result<(String, String)> {
-    let id = uuid::Uuid::parse_str(id)
-        .map_err(|_| anyhow::anyhow!("not a session ID (a UUID): {id:?}"))?
-        .to_string();
+    let id = crate::id::parse(id)?;
     let Some(transcript) = claude::transcript(config_dir, &id) else {
         bail!(
             "no Claude conversation {id} under {}",

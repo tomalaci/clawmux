@@ -19,7 +19,6 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, bail};
 use serde::{Deserialize, Serialize};
-use sha2::{Digest, Sha256};
 
 use crate::claude;
 use crate::config::{Config, NAME, expand, home, state_dir};
@@ -174,9 +173,15 @@ pub fn local_files(config: &Config, scope: &Scope) -> Result<Files> {
     Ok(files)
 }
 
+/// A fingerprint of a file's text (64-bit FNV-1a), to notice changes; not
+/// a defence against anyone crafting collisions.
 fn hash(text: &str) -> String {
-    let digest = Sha256::digest(text.as_bytes());
-    digest.iter().map(|b| format!("{b:02x}")).collect()
+    let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+    for &b in text.as_bytes() {
+        h ^= u64::from(b);
+        h = h.wrapping_mul(0x0000_0100_0000_01b3);
+    }
+    format!("{h:016x}")
 }
 
 // What each file held at this machine's last export or import.

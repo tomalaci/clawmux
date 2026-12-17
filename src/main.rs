@@ -2,6 +2,7 @@
 
 mod claude;
 mod config;
+mod id;
 mod memory;
 mod messages;
 mod pick;
