@@ -32,6 +32,12 @@ clawmux archive api                # stop it and hide it from list and restart a
 
 `list` shows each session's state: `running`, `stopped` (with `stop` or `archive`), or `down` (not running, but not stopped either, as after a reboot or a killed tmux server). `resume all` starts the `down` sessions, the root last, and `resume -g shop` starts one group's. A stopped session stays stopped until you resume it by name.
 
+Detach from a session with tmux's own Ctrl-b d. Ctrl-D at an empty Claude prompt exits Claude, which the supervisor then starts again. clawmux marks its tmux sessions with the option `@clawmux`, so a line in `~/.config/tmux/tmux.conf` can make Ctrl-D detach in clawmux sessions only, and reach the program everywhere else:
+
+```tmux
+bind-key -n C-d if-shell -F '#{@clawmux}' 'detach-client' 'send-keys C-d'
+```
+
 Every session belongs to a group, such as a project or an organization, given with `--group` (`-g`) when you create it. `list`, `pick` and `restart` take `-g` to work on one group, and `set-group api billing` moves a session to another group.
 
 ### The root session
@@ -126,12 +132,6 @@ Each machine remembers what every file held when it last exported or imported it
 | `~/.local/state/clawmux/sessions/` | One record per session: name, directory, account, conversation ID (`CLAWMUX_STATE` overrides the state directory) |
 | `~/.local/state/clawmux/logs/` | Supervisor and restart logs |
 | `~/.local/state/clawmux/memory/` | What each memory file held at the last export or import, and the versions import set aside |
-
-clawmux marks its tmux sessions with the option `@clawmux`, which a tmux config can use, for example to bind a detach key only in those sessions:
-
-```tmux
-bind-key -n C-d if-shell -F '#{@clawmux}' 'detach-client' 'send-keys C-d'
-```
 
 ## License
 
