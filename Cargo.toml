@@ -1,6 +1,6 @@
 [package]
 name = "clawmux"
-version = "0.1.0"
+version = "0.1.1"
 edition = "2024"
 rust-version = "1.88"
 description = "Long-lived Claude Code sessions in tmux: create, resume, restart, message them, and export their memory"
