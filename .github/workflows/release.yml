@@ -1,0 +1,43 @@
+# Publishes to crates.io when a version tag is pushed:
+#
+#   1. Bump `version` in Cargo.toml, commit, and push.
+#   2. git tag -a vX.Y.Z -m "clawmux X.Y.Z" && git push origin vX.Y.Z
+#
+# No stored token: crates.io trusted publishing trades this workflow's
+# GitHub identity (repository, workflow file, environment `release`) for a
+# short-lived token, revoked when the job ends. The crate's settings on
+# crates.io name this repository, `release.yml` and `release`.
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    environment: release
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Tag matches Cargo.toml
+        run: |
+          version=$(cargo metadata --no-deps --format-version 1 | jq -r '.packages[0].version')
+          if [ "v$version" != "$GITHUB_REF_NAME" ]; then
+            echo "tag $GITHUB_REF_NAME does not match Cargo.toml version $version"
+            exit 1
+          fi
+      - run: sudo apt-get install -y tmux
+      - run: cargo test --locked
+      - uses: rust-lang/crates-io-auth-action@3268eb413133e2960fa4ae0e963ca76380c54cd9 # v1.0.6
+        id: auth
+      - run: cargo publish --locked
+        env:
+          CARGO_REGISTRY_TOKEN: ${{ steps.auth.outputs.token }}
