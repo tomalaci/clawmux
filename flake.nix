@@ -22,7 +22,7 @@
         meta = {
           description = "Long-lived Claude Code sessions in tmux";
           homepage = "https://github.com/tomalaci/clawmux";
-          license = with pkgs.lib.licenses; [mit asl20];
+          license = pkgs.lib.licenses.mit;
           mainProgram = "clawmux";
         };
       };

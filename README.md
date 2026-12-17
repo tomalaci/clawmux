@@ -132,4 +132,4 @@ bind-key -n C-d if-shell -F '#{@clawmux}' 'detach-client' 'send-keys C-d'
 
 ## License
 
-MIT or Apache-2.0, at your option.
+MIT. See [LICENSE](LICENSE).
