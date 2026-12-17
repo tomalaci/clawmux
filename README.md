@@ -87,47 +87,42 @@ account = "work"
 
 ## Memory
 
-Claude Code keeps per-project memory in `<config dir>/projects/<project>/memory/`. `clawmux memory` carries it between machines and accounts through a git repository you own. Nothing runs in the background: memory moves only when you run a command.
+Claude Code keeps per-project memory in `<config dir>/projects/<project>/memory/`. `clawmux memory export` writes it as one JSON file, and `clawmux memory import` applies such a file on another machine or account. Moving the file and encrypting it are up to you.
 
 ```sh
-clawmux memory keygen                    # once: create a key, print its public half
-git clone git@github.com:you/claude-memory.git ~/claude-memory   # a private repository
-clawmux memory list                      # projects with memory on this machine
-clawmux memory export --repo ~/claude-memory
-clawmux memory import --repo ~/claude-memory   # on the other machine
-clawmux memory sync                      # both ways, with memory.repo set
+clawmux memory list                          # projects with memory on this machine
+clawmux memory export -o memory.json         # or to standard output
+clawmux memory import memory.json            # on the other machine, or from standard input
 ```
 
-```toml
-[memory]
-repo = "~/claude-memory"
-# Who can decrypt: age public keys (age1...) or SSH public keys, inline or @file.
-# Without this, the key from `clawmux memory keygen` is used.
-recipients = ["age1pq1..."]
-# Private keys that decrypt: age identity files or unencrypted SSH keys.
-identities = ["~/.config/clawmux/age.key"]
+The bundle is plain text and holds everything your agents remembered. Encrypt it before it leaves the machine, for example with [age](https://age-encryption.org):
+
+```sh
+clawmux memory export | age -r age1pq1... > memory.age
+age -d -i ~/.config/age/key.txt memory.age | clawmux memory import
 ```
 
-The repository holds one file, `memory.age`, encrypted with [age](https://age-encryption.org). The repository shows no project names, file names or contents. Projects under your home directory match across machines with different home paths.
+Any tool can carry the encrypted file: commit it to a private git repository, put it in a Syncthing folder, or copy it with scp.
 
-Before every push, clawmux checks that the remote is private. For a GitHub remote, the GitHub API must answer "not found" to a request without credentials, and must not report the repository public to `gh`. clawmux refuses other hosts unless you pass `--allow-unverified-remote` or set `memory.allow_unverified_remote = true`.
+Each file in the bundle is keyed by account name, project and path. Projects under your home directory are written with `~`, so they match on machines with different home directories. Accounts match by their name in `config.toml`.
 
-- `export` copies local memory into the repository, then commits and pushes. `--prune` also removes files you deleted locally.
-- `import` copies the repository's memory to this machine. It does not overwrite a file you changed since the last sync unless you pass `--force`. `--prune` deletes local files the repository no longer has.
-- `sync` pulls, merges both ways, commits and pushes. It remembers what each file held at the last sync, so an edit or deletion on either side carries over. When both sides changed the same file, the local copy wins and the other one is saved under `~/.local/state/clawmux/memory/conflicts/`.
+Each machine remembers what every file held when it last exported or imported it. Import uses that record:
 
-`--account` and `--project` limit any of these to one account or project directory. `--dry-run` shows what would change.
+- A file that is new here, or unchanged here since then, is replaced by the bundle's version.
+- A file you changed here is kept. The bundle's version is saved under `~/.local/state/clawmux/memory/conflicts/`. `--force` replaces your version instead and saves it there.
+- A file you deleted here stays deleted, unless the bundle has a newer edit of it or you pass `--force`.
+- `--prune` also deletes local files that the bundle no longer has, if you haven't changed them since. It only looks at the accounts and projects the bundle was exported with.
 
-`memory keygen` makes a post-quantum age key. SSH keys and classic age keys work too, but clawmux warns that they are not safe against future quantum computers.
+`--account` and `--project` limit `list`, `export` and `import`. `import --dry-run` shows what would change. Import refuses paths that would leave the memory directories. Export skips hidden files, editor backups (`*~`), Syncthing conflict copies, and files that are not UTF-8 text.
 
 ## Files
 
 | Path | What |
 |---|---|
 | `~/.config/clawmux/config.toml` | Settings (`CLAWMUX_CONFIG` overrides) |
-| `~/.config/clawmux/age.key` | The memory key from `memory keygen` |
 | `~/.local/state/clawmux/sessions/` | One record per session: name, directory, account, conversation ID (`CLAWMUX_STATE` overrides the state directory) |
 | `~/.local/state/clawmux/logs/` | Supervisor and restart logs |
+| `~/.local/state/clawmux/memory/` | What each memory file held at the last export or import, and the versions import set aside |
 
 clawmux marks its tmux sessions with the option `@clawmux`, which a tmux config can use, for example to bind a detach key only in those sessions:
 

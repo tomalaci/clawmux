@@ -154,7 +154,7 @@ enum Cmd {
     Archive { name: String },
     /// Bring an archived session back (stopped)
     Unarchive { name: String },
-    /// Carry Claude's project memory through an encrypted git repository
+    /// Export Claude's project memory to a file, and import it elsewhere
     #[command(subcommand)]
     Memory(MemoryCmd),
     /// Show the configuration file's path and the accounts in use
@@ -173,70 +173,44 @@ enum Cmd {
 
 #[derive(Args)]
 struct Selection {
-    /// The memory repository (a local git clone; default: memory.repo)
-    #[arg(long)]
-    repo: Option<String>,
     /// Only this account (repeatable)
     #[arg(long)]
     account: Vec<String>,
     /// Only this project directory (repeatable)
     #[arg(long)]
     project: Vec<String>,
-    /// Show what would change, change nothing
-    #[arg(long)]
-    dry_run: bool,
 }
 
 #[derive(Subcommand)]
 enum MemoryCmd {
     /// List the projects with memory on this machine
     List {
-        #[arg(long)]
-        account: Vec<String>,
-        #[arg(long)]
-        project: Vec<String>,
+        #[command(flatten)]
+        selection: Selection,
     },
-    /// Create a post-quantum age key for the memory repository
-    Keygen {
-        /// Replace an existing key
-        #[arg(long)]
-        force: bool,
-    },
-    /// Copy local memory into the repository (encrypted), commit and push
+    /// Write local memory as one JSON bundle (plain text: encrypt it yourself)
     Export {
         #[command(flatten)]
         selection: Selection,
-        /// Also remove entries deleted here from the repository
-        #[arg(long)]
-        prune: bool,
-        /// Commit but do not push
-        #[arg(long)]
-        no_push: bool,
-        /// Push to a remote whose privacy cannot be checked (non-GitHub)
-        #[arg(long)]
-        allow_unverified_remote: bool,
+        /// Write to this file (mode 0600) instead of standard output
+        #[arg(short, long)]
+        output: Option<String>,
     },
-    /// Copy memory from the repository to this machine
+    /// Apply a bundle to this machine's memory
     Import {
+        /// The bundle file (default or `-`: standard input)
+        file: Option<String>,
         #[command(flatten)]
         selection: Selection,
-        /// Overwrite local files changed since the last sync
+        /// Replace or delete files changed here since the last export or import
         #[arg(long)]
         force: bool,
-        /// Also delete local files the repository no longer has
+        /// Also delete local files the bundle no longer has
         #[arg(long)]
         prune: bool,
-    },
-    /// Merge both ways: pull, merge three ways, commit, push
-    Sync {
-        #[command(flatten)]
-        selection: Selection,
-        /// Commit but do not push
+        /// Show what would change, change nothing
         #[arg(long)]
-        no_push: bool,
-        /// Push to a remote whose privacy cannot be checked (non-GitHub)
-        #[arg(long)]
-        allow_unverified_remote: bool,
+        dry_run: bool,
     },
 }
 
@@ -248,76 +222,29 @@ fn needs_tmux() -> Result<()> {
 }
 
 fn memory(config: &Config, command: MemoryCmd) -> Result<()> {
-    use memory::{Mode, Options, Scope};
+    use memory::{ImportOptions, Scope};
+    let scope = |s: &Selection| Scope::new(config, &s.account, &s.project);
     match command {
-        MemoryCmd::Keygen { force } => memory::cmd_keygen(force),
-        MemoryCmd::List { account, project } => {
-            memory::cmd_list(config, &Scope::new(config, &account, &project)?)
-        }
-        MemoryCmd::Export {
-            selection,
-            prune,
-            no_push,
-            allow_unverified_remote,
-        } => {
-            let scope = Scope::new(config, &selection.account, &selection.project)?;
-            let options = Options {
-                dry_run: selection.dry_run,
-                push: !no_push,
-                prune,
-                force: false,
-                allow_unverified_remote,
-            };
-            memory::run(
-                config,
-                selection.repo.as_deref(),
-                &scope,
-                Mode::Export,
-                &options,
-            )
+        MemoryCmd::List { selection } => memory::cmd_list(config, &scope(&selection)?),
+        MemoryCmd::Export { selection, output } => {
+            memory::cmd_export(config, &scope(&selection)?, output.as_deref())
         }
         MemoryCmd::Import {
+            file,
             selection,
             force,
             prune,
-        } => {
-            let scope = Scope::new(config, &selection.account, &selection.project)?;
-            let options = Options {
-                dry_run: selection.dry_run,
-                push: false,
-                prune,
+            dry_run,
+        } => memory::cmd_import(
+            config,
+            &scope(&selection)?,
+            file.as_deref(),
+            &ImportOptions {
+                dry_run,
                 force,
-                allow_unverified_remote: false,
-            };
-            memory::run(
-                config,
-                selection.repo.as_deref(),
-                &scope,
-                Mode::Import,
-                &options,
-            )
-        }
-        MemoryCmd::Sync {
-            selection,
-            no_push,
-            allow_unverified_remote,
-        } => {
-            let scope = Scope::new(config, &selection.account, &selection.project)?;
-            let options = Options {
-                dry_run: selection.dry_run,
-                push: !no_push,
-                prune: false,
-                force: false,
-                allow_unverified_remote,
-            };
-            memory::run(
-                config,
-                selection.repo.as_deref(),
-                &scope,
-                Mode::Sync,
-                &options,
-            )
-        }
+                prune,
+            },
+        ),
     }
 }
 

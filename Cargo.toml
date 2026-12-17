@@ -3,7 +3,7 @@ name = "clawmux"
 version = "0.1.0"
 edition = "2024"
 rust-version = "1.88"
-description = "Long-lived Claude Code sessions in tmux: create, resume, restart, message them, and carry their memory between machines"
+description = "Long-lived Claude Code sessions in tmux: create, resume, restart, message them, and export their memory"
 license = "MIT OR Apache-2.0"
 repository = "https://github.com/tomalaci/clawmux"
 readme = "README.md"
@@ -12,7 +12,6 @@ categories = ["command-line-utilities", "development-tools"]
 exclude = ["/.github", "/.ai", "flake.nix", "flake.lock"]
 
 [dependencies]
-age = { version = "0.13.0", features = ["ssh"] }
 anyhow = "1.0.105"
 chrono = "0.4.46"
 clap = { version = "4.6.10", features = ["derive", "env"] }

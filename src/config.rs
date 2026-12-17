@@ -22,8 +22,6 @@ pub struct Config {
     /// Settings per session group.
     #[serde(default)]
     pub groups: BTreeMap<String, GroupConfig>,
-    #[serde(default)]
-    pub memory: MemoryConfig,
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -31,24 +29,6 @@ pub struct Config {
 pub struct GroupConfig {
     /// The account every session of this group runs under.
     pub account: Option<String>,
-}
-
-#[derive(Debug, Default, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct MemoryConfig {
-    /// The git repository (a local clone) that memory goes to and comes from.
-    pub repo: Option<String>,
-    /// Who can decrypt it: age recipients (`age1...`) or SSH public keys
-    /// (`ssh-ed25519 ...`), inline or as `@path` to a file of them.
-    #[serde(default)]
-    pub recipients: Vec<String>,
-    /// Files with the private keys that decrypt it: age identity files or
-    /// unencrypted SSH private keys.
-    #[serde(default)]
-    pub identities: Vec<String>,
-    /// Push to remotes whose privacy cannot be checked (anything but GitHub).
-    #[serde(default)]
-    pub allow_unverified_remote: bool,
 }
 
 pub fn home() -> PathBuf {
@@ -189,17 +169,12 @@ mod tests {
             [accounts]
             personal = "~/.claude"
             work = "/srv/claude-work"
-            [memory]
-            repo = "~/src/me/claude-memory"
-            recipients = ["ssh-ed25519 AAAA test", "@~/.ssh/laptop.pub"]
-            identities = ["~/.ssh/id_ed25519"]
             "#,
         )
         .unwrap();
         assert_eq!(config.default_account(), "personal");
         assert_eq!(config.accounts()["work"], PathBuf::from("/srv/claude-work"));
         assert_eq!(config.accounts()["personal"], home().join(".claude"));
-        assert_eq!(config.memory.recipients.len(), 2);
     }
 
     #[test]

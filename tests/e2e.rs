@@ -389,67 +389,22 @@ fn groups_pick_their_account() {
     env.ok(&["set-group", "home", "acme", "--force-account"]);
 }
 
-fn git(dir: &Path, args: &[&str]) {
-    let out = Command::new("git")
-        .arg("-C")
-        .arg(dir)
-        .args(args)
-        .output()
-        .unwrap();
-    assert!(
-        out.status.success(),
-        "git {args:?}: {}",
-        String::from_utf8_lossy(&out.stderr)
-    );
-}
-
 #[test]
-fn memory_round_trip_between_two_machines() {
-    if !have("git") {
-        eprintln!("skipped: needs git");
-        return;
-    }
+fn memory_export_and_import_between_two_machines() {
     let env = Env::new("memory");
-    let remote = env.root.join("remote.git");
-    git(
-        &env.root,
-        &[
-            "init",
-            "--quiet",
-            "--bare",
-            "-b",
-            "main",
-            remote.to_str().unwrap(),
-        ],
-    );
 
-    // Two machines with their own homes, sharing one key and one remote.
+    // Two machines with their own homes.
     let machine = |name: &str| {
         let home = env.root.join(name);
         let project = home.join("src/project");
         fs::create_dir_all(&project).unwrap();
         fs::create_dir_all(home.join(".config/clawmux")).unwrap();
-        let clone = home.join("memory");
-        git(
-            &env.root,
-            &[
-                "clone",
-                "--quiet",
-                remote.to_str().unwrap(),
-                clone.to_str().unwrap(),
-            ],
-        );
-        git(&clone, &["checkout", "--quiet", "-B", "main"]);
         fs::write(
             home.join(".config/clawmux/config.toml"),
-            format!(
-                "[accounts]\nme = \"~/.claude\"\n[memory]\nrepo = \"{}\"\n",
-                clone.display()
-            ),
+            "[accounts]\nme = \"~/.claude\"\n",
         )
         .unwrap();
-        let key: String = home
-            .join("src/project")
+        let key: String = project
             .to_string_lossy()
             .chars()
             .map(|c| {
@@ -466,92 +421,91 @@ fn memory_round_trip_between_two_machines() {
     };
     let (home_a, mem_a) = machine("a");
     let (home_b, mem_b) = machine("b");
-    env.ok_in(&home_a, &["memory", "keygen"]);
-    fs::copy(
-        home_a.join(".config/clawmux/age.key"),
-        home_b.join(".config/clawmux/age.key"),
-    )
-    .unwrap();
+    let read = |path: &Path| fs::read_to_string(path).unwrap();
+    let bundle = |name: &str| env.root.join(name).to_string_lossy().into_owned();
+    let export = |home: &Path, name: &str| {
+        env.ok_in(home, &["memory", "export", "-o", &bundle(name)]);
+    };
+    let import = |home: &Path, name: &str, extra: &[&str]| {
+        let path = bundle(name);
+        let mut args = vec!["memory", "import", path.as_str()];
+        args.extend(extra);
+        env.ok_in(home, &args)
+    };
 
     fs::write(mem_a.join("MEMORY.md"), "- [Prefs](prefs.md)\n").unwrap();
     fs::write(mem_a.join("prefs.md"), "short answers\n").unwrap();
+    fs::write(mem_a.join("new.md"), "new fact\n").unwrap();
     assert!(
         env.ok_in(&home_a, &["memory", "list"])
             .contains("~-src-project")
     );
 
-    // A remote that is not GitHub cannot be checked: refused without the flag.
-    let refused = env.run_in(&home_a, &["memory", "export"]);
-    assert!(!refused.status.success());
-    assert!(String::from_utf8_lossy(&refused.stderr).contains("cannot check"));
-    let out = env.ok_in(&home_a, &["memory", "export", "--allow-unverified-remote"]);
-    assert!(out.contains("pushed"), "{out}");
+    // Export to a file (private) and to a pipe: the same plain JSON.
+    export(&home_a, "a1.json");
+    use std::os::unix::fs::PermissionsExt;
+    let meta = fs::metadata(bundle("a1.json")).unwrap();
+    assert_eq!(meta.permissions().mode() & 0o777, 0o600);
+    let piped = env.ok_in(&home_a, &["memory", "export"]);
+    assert_eq!(piped, read(Path::new(&bundle("a1.json"))));
+    assert!(piped.contains("me/~-src-project/prefs.md"), "{piped}");
 
-    // Nothing readable reaches the repository.
-    let bundle = fs::read(home_a.join("memory/memory.age")).unwrap();
-    assert!(!bundle.windows(5).any(|w| w == b"short"));
-    assert!(!bundle.windows(7).any(|w| w == b"project"));
-
-    // Machine B imports, under its own home directory.
-    env.ok_in(&home_b, &["memory", "import"]);
-    assert_eq!(
-        fs::read_to_string(mem_b.join("prefs.md")).unwrap(),
-        "short answers\n"
+    // B imports under its own home directory, here from standard input.
+    let out = env
+        .command(&home_b)
+        .args(["memory", "import"])
+        .stdin(fs::File::open(bundle("a1.json")).unwrap())
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
     );
+    assert_eq!(read(&mem_b.join("prefs.md")), "short answers\n");
 
-    // B edits one file, A another: sync merges both.
+    // B edits and exports; A, untouched since its export, takes the edit.
     fs::write(mem_b.join("prefs.md"), "short answers, no emoji\n").unwrap();
-    env.ok_in(&home_b, &["memory", "sync", "--allow-unverified-remote"]);
-    fs::write(
-        mem_a.join("MEMORY.md"),
-        "- [Prefs](prefs.md)\n- [New](new.md)\n",
-    )
-    .unwrap();
-    fs::write(mem_a.join("new.md"), "new fact\n").unwrap();
-    env.ok_in(&home_a, &["memory", "sync", "--allow-unverified-remote"]);
-    assert_eq!(
-        fs::read_to_string(mem_a.join("prefs.md")).unwrap(),
-        "short answers, no emoji\n"
-    );
-    env.ok_in(&home_b, &["memory", "sync", "--allow-unverified-remote"]);
-    assert_eq!(
-        fs::read_to_string(mem_b.join("new.md")).unwrap(),
-        "new fact\n"
-    );
+    export(&home_b, "b1.json");
+    import(&home_a, "b1.json", &[]);
+    assert_eq!(read(&mem_a.join("prefs.md")), "short answers, no emoji\n");
 
-    // Deleting on one side deletes on the other.
-    fs::remove_file(mem_b.join("new.md")).unwrap();
-    env.ok_in(&home_b, &["memory", "sync", "--allow-unverified-remote"]);
-    env.ok_in(&home_a, &["memory", "sync", "--allow-unverified-remote"]);
+    // Both edit: import keeps the local edit and saves the bundle's aside.
+    fs::write(mem_b.join("prefs.md"), "from b\n").unwrap();
+    export(&home_b, "b2.json");
+    fs::write(mem_a.join("prefs.md"), "from a\n").unwrap();
+    let out = import(&home_a, "b2.json", &[]);
+    assert!(out.contains("kept local"), "{out}");
+    assert_eq!(read(&mem_a.join("prefs.md")), "from a\n");
+    let conflicts = home_a.join(".local/state/clawmux/memory/conflicts");
+    assert!(conflicts.is_dir());
+
+    // --dry-run changes nothing; --force replaces.
+    let out = import(&home_a, "b2.json", &["--force", "--dry-run"]);
+    assert!(out.contains("dry run"), "{out}");
+    assert_eq!(read(&mem_a.join("prefs.md")), "from a\n");
+    import(&home_a, "b2.json", &["--force"]);
+    assert_eq!(read(&mem_a.join("prefs.md")), "from b\n");
+
+    // A deletes a file: an older bundle does not bring it back.
+    fs::remove_file(mem_a.join("new.md")).unwrap();
+    let out = import(&home_a, "b2.json", &[]);
+    assert!(
+        out.contains("kept me/~-src-project/new.md deleted"),
+        "{out}"
+    );
     assert!(!mem_a.join("new.md").exists());
 
-    // Both edit the same file: local wins, the other is kept aside.
-    fs::write(mem_a.join("prefs.md"), "from a\n").unwrap();
-    env.ok_in(&home_a, &["memory", "sync", "--allow-unverified-remote"]);
-    fs::write(mem_b.join("prefs.md"), "from b\n").unwrap();
-    let out = env.ok_in(&home_b, &["memory", "sync", "--allow-unverified-remote"]);
-    assert!(out.contains("conflict"), "{out}");
-    assert_eq!(
-        fs::read_to_string(mem_b.join("prefs.md")).unwrap(),
-        "from b\n"
-    );
+    // B removes it only with --prune.
+    export(&home_a, "a2.json");
+    import(&home_b, "a2.json", &[]);
+    assert!(mem_b.join("new.md").exists());
+    import(&home_b, "a2.json", &["--prune"]);
+    assert!(!mem_b.join("new.md").exists());
 
-    // Import does not overwrite a local edit unless forced.
-    fs::write(mem_a.join("prefs.md"), "edited on a\n").unwrap();
-    let out = env.ok_in(&home_a, &["memory", "import"]);
-    assert!(out.contains("kept local"), "{out}");
-    assert_eq!(
-        fs::read_to_string(mem_a.join("prefs.md")).unwrap(),
-        "edited on a\n"
-    );
-    env.ok_in(&home_a, &["memory", "import", "--force"]);
-    assert_eq!(
-        fs::read_to_string(mem_a.join("prefs.md")).unwrap(),
-        "from b\n"
-    );
-
-    // --dry-run changes nothing.
-    fs::write(mem_a.join("prefs.md"), "dry\n").unwrap();
-    let out = env.ok_in(&home_a, &["memory", "sync", "--dry-run"]);
-    assert!(out.contains("dry run"), "{out}");
+    // An encrypted bundle gets a hint instead of a parse error.
+    fs::write(bundle("x.age"), "age-encryption.org/v1\n").unwrap();
+    let out = env.run_in(&home_a, &["memory", "import", &bundle("x.age")]);
+    assert!(!out.status.success());
+    assert!(String::from_utf8_lossy(&out.stderr).contains("decrypt it first"));
 }
