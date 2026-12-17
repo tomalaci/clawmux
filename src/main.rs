@@ -53,8 +53,16 @@ enum Cmd {
     },
     /// Stop a running session (kept for `resume`)
     Stop { name: String },
-    /// Start a stopped session again
-    Resume { name: String },
+    /// Start a stopped session again, or `all` sessions that are down without
+    /// having been stopped (after a reboot, the ones that were running)
+    Resume {
+        /// A session, or `all`
+        #[arg(required_unless_present = "group", conflicts_with = "group")]
+        name: Option<String>,
+        /// Resume the sessions of this group that are down
+        #[arg(short, long)]
+        group: Option<String>,
+    },
     /// Stop and start a session, or `all` running ones; runs detached, so a
     /// session can restart itself
     Restart {
@@ -297,7 +305,9 @@ fn run() -> Result<()> {
             },
         ),
         Cmd::Stop { name } => session::cmd_stop(&name),
-        Cmd::Resume { name } => session::cmd_resume(&config, &name),
+        Cmd::Resume { name, group } => {
+            session::cmd_resume(&config, name.as_deref(), group.as_deref())
+        }
         Cmd::Restart {
             name,
             group,

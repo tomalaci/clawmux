@@ -1,6 +1,6 @@
 # clawmux
 
-clawmux keeps Claude Code sessions running in tmux for as long as you want them. Each session is a tmux session with one Claude Code conversation, Remote Control on, under a small supervisor that starts Claude again whenever it exits. Only `clawmux stop` ends a session. After a reboot, `clawmux resume` continues the same conversation.
+clawmux keeps Claude Code sessions running in tmux for as long as you want them. Each session is a tmux session with one Claude Code conversation, Remote Control on, under a small supervisor that starts Claude again whenever it exits. Only `clawmux stop` ends a session. After a reboot, `clawmux resume all` starts every session that was running, each in the same conversation.
 
 It is for machines where agents work for hours with nobody at the keyboard: a home server, a dev box you reach over SSH, or your phone through Remote Control.
 
@@ -24,10 +24,13 @@ clawmux attach api                 # watch or type; detach with Ctrl-b d
 clawmux pick                       # choose one with the arrow keys
 clawmux stop api                   # stop it; the conversation is kept
 clawmux resume api                 # continue the same conversation
+clawmux resume all                 # after a reboot: every session that was running
 clawmux restart all --notify       # restart every running session and tell each one
 clawmux restart -g shop            # restart the running sessions of group "shop"
 clawmux archive api                # stop it and hide it from list and restart all
 ```
+
+`list` shows each session's state: `running`, `stopped` (with `stop` or `archive`), or `down` (not running, but not stopped either, as after a reboot or a killed tmux server). `resume all` starts the `down` sessions, the root last, and `resume -g shop` starts one group's. A stopped session stays stopped until you resume it by name.
 
 Every session belongs to a group, such as a project or an organization, given with `--group` (`-g`) when you create it. `list`, `pick` and `restart` take `-g` to work on one group, and `set-group api billing` moves a session to another group.
 

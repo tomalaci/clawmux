@@ -129,7 +129,7 @@ fn start(config: &Config, record: &Record) -> Result<()> {
             record.workdir, record.name
         ));
     }
-    Ok(())
+    record.mark_stopped(false)
 }
 
 /// End the tmux session: tmux hangs up on the supervisor and Claude, which
@@ -217,6 +217,7 @@ pub fn create(config: &Config, new: NewSession) -> Result<()> {
         created: now_iso(),
         session_id,
         account,
+        stopped: false,
     };
     // Saved first: the session's supervisor reads it.
     record.save()?;
@@ -281,6 +282,7 @@ fn adopt_conversation(
 
 pub fn cmd_stop(name: &str) -> Result<()> {
     let record = Record::load(name)?;
+    record.mark_stopped(true)?;
     if !tmux::has(name) {
         warn(&format!("{name} is already stopped"));
         return Ok(());
@@ -290,14 +292,50 @@ pub fn cmd_stop(name: &str) -> Result<()> {
     Ok(())
 }
 
-pub fn cmd_resume(config: &Config, name: &str) -> Result<()> {
-    let record = Record::load(name)?;
-    if tmux::has(name) {
-        warn(&format!("{name} is already running"));
+/// Start one stopped session, or every session that is down but was not
+/// stopped on purpose (`all`, or a group's): after a reboot, the ones that
+/// were running.
+pub fn cmd_resume(config: &Config, name: Option<&str>, group: Option<&str>) -> Result<()> {
+    if let Some(name) = name
+        && name != ALL
+    {
+        let record = Record::load(name)?;
+        if tmux::has(name) {
+            warn(&format!("{name} is already running"));
+            return Ok(());
+        }
+        start(config, &record)?;
+        println!("resumed {name}");
         return Ok(());
     }
-    start(config, &record)?;
-    println!("resumed {name}");
+    let live = tmux::sessions();
+    let root = record::root();
+    let mut records: Vec<Record> = Record::all(false)?
+        .into_iter()
+        .filter(|r| group.is_none_or(|g| r.group == g))
+        .filter(|r| !r.stopped && !live.contains(&r.name))
+        .collect();
+    // The root after the others, as with `restart all`.
+    records.sort_by_key(|r| Some(&r.name) == root.as_ref());
+    if records.is_empty() {
+        println!(
+            "nothing to resume (sessions stopped with `{NAME} stop` stay stopped: `{NAME} resume <name>`)"
+        );
+        return Ok(());
+    }
+    let mut failed = 0;
+    for record in &records {
+        match start(config, record) {
+            Ok(()) => println!("resumed {}", record.name),
+            Err(e) => {
+                failed += 1;
+                warn(&format!("{}: {e:#}", record.name));
+            }
+        }
+    }
+    if failed > 0 {
+        bail!("{failed} of {} session(s) did not resume", records.len());
+    }
     Ok(())
 }
 
@@ -307,6 +345,7 @@ pub fn cmd_archive(name: &str) -> Result<()> {
     if tmux::has(name) {
         stop(&record)?;
     }
+    record.mark_stopped(true)?;
     record.archive()?;
     println!("archived {name} (bring it back with `{NAME} unarchive {name}`)");
     if was_root {
@@ -666,10 +705,7 @@ pub fn describe(config: &Config, name: &str) -> Result<Map<String, Value>> {
     let config_dir = config.account_dir(&record.account)?;
     let mut facts = Map::new();
     facts.insert("name".into(), json!(name));
-    facts.insert(
-        "state".into(),
-        json!(if running { "running" } else { "stopped" }),
-    );
+    facts.insert("state".into(), json!(record.state(running)));
     facts.insert("workdir".into(), json!(record.workdir));
     facts.insert("registered".into(), json!(record.created));
     facts.insert("group".into(), json!(record.group));
@@ -1000,7 +1036,7 @@ pub fn rows(archived: bool, group: Option<&str>) -> Result<Vec<Row>> {
                     .unwrap_or_default();
                 ("running".to_string(), activity)
             } else {
-                ("stopped".to_string(), "-".to_string())
+                (r.state(false).to_string(), "-".to_string())
             };
             Row {
                 root: root.as_ref() == Some(&r.name),

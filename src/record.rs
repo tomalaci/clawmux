@@ -26,6 +26,31 @@ pub struct Record {
     pub created: String,
     pub session_id: String,
     pub account: String,
+    /// Stopped on purpose (`stop`, `archive`), so `resume all` leaves it
+    /// alone; a session that went down any other way (a reboot) has it unset.
+    #[serde(default)]
+    pub stopped: bool,
+}
+
+impl Record {
+    /// `running`, `stopped` (on purpose) or `down` (`resume all` starts it).
+    pub fn state(&self, running: bool) -> &'static str {
+        match (running, self.stopped) {
+            (true, _) => "running",
+            (false, true) => "stopped",
+            (false, false) => "down",
+        }
+    }
+
+    /// Record whether it was stopped on purpose.
+    pub fn mark_stopped(&self, stopped: bool) -> Result<()> {
+        if self.stopped == stopped {
+            return Ok(());
+        }
+        let mut record = self.clone();
+        record.stopped = stopped;
+        record.save()
+    }
 }
 
 pub fn sessions_dir() -> PathBuf {

@@ -105,7 +105,7 @@ pub fn cmd_pick(config: &Config, group: Option<&str>) -> Result<()> {
     };
     let name = &rows[chosen].name;
     if !tmux::has(name) {
-        session::cmd_resume(config, name)?;
+        session::cmd_resume(config, Some(name), None)?;
     }
     session::cmd_attach(name)
 }

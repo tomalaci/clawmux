@@ -96,12 +96,19 @@ impl Env {
     }
 }
 
-impl Drop for Env {
-    fn drop(&mut self) {
+impl Env {
+    /// What a reboot does to the sessions.
+    fn kill_tmux(&self) {
         let _ = Command::new("tmux")
             .args(["-L", &self.socket, "kill-server"])
             .env("TMUX_TMPDIR", &self.root)
             .output();
+    }
+}
+
+impl Drop for Env {
+    fn drop(&mut self) {
+        self.kill_tmux();
     }
 }
 
@@ -224,6 +231,27 @@ fn session_lifecycle_send_and_messages() {
     assert!(env.ok(&["list", "--archived"]).contains("alpha"));
     env.ok(&["unarchive", "alpha"]);
     assert!(env.ok(&["list"]).contains("stopped"));
+
+    // After a reboot, `resume all` brings back the sessions that were
+    // running, not the ones stopped on purpose.
+    env.ok(&["create", "beta", "--group", "test", &work]);
+    env.ok(&["create", "gamma", "--group", "other", &work]);
+    env.ok(&["stop", "gamma"]);
+    env.kill_tmux();
+    let list = env.ok(&["list"]);
+    assert!(list.contains("down"), "{list}");
+    let out = env.ok(&["resume", "all"]);
+    assert!(out.contains("resumed beta"), "{out}");
+    assert!(!out.contains("alpha") && !out.contains("gamma"), "{out}");
+    let facts: serde_json::Value =
+        serde_json::from_str(&env.ok(&["describe", "gamma", "--json"])).unwrap();
+    assert_eq!(facts["state"], "stopped");
+    assert!(env.ok(&["resume", "all"]).contains("nothing to resume"));
+    env.kill_tmux();
+    let out = env.ok(&["resume", "--group", "other"]);
+    assert!(out.contains("nothing to resume"), "{out}");
+    let out = env.ok(&["resume", "--group", "test"]);
+    assert!(out.contains("resumed beta"), "{out}");
 }
 
 #[test]
