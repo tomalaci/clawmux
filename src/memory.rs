@@ -297,14 +297,53 @@ fn recipients(config: &Config) -> Result<Vec<Box<dyn age::Recipient + Send>>> {
     Ok(out)
 }
 
-fn identities(config: &Config) -> Result<Vec<Box<dyn age::Identity + Send + Sync>>> {
-    let mut paths: Vec<PathBuf> = config.memory.identities.iter().map(|p| expand(p)).collect();
-    if paths.is_empty() {
-        paths = [default_key_path(), home().join(".ssh/id_ed25519")]
-            .into_iter()
-            .filter(|p| p.is_file())
-            .collect();
+fn identity_paths(config: &Config) -> Vec<PathBuf> {
+    let paths: Vec<PathBuf> = config.memory.identities.iter().map(|p| expand(p)).collect();
+    if !paths.is_empty() {
+        return paths;
     }
+    [default_key_path(), home().join(".ssh/id_ed25519")]
+        .into_iter()
+        .filter(|p| p.is_file())
+        .collect()
+}
+
+/// What kinds of key an age file is encrypted to, read from its header
+/// (`-> <type> ...` lines). age does not record which keys they are.
+fn describe_recipients(ciphertext: &[u8]) -> String {
+    let mut kinds: BTreeMap<String, usize> = BTreeMap::new();
+    let header = ciphertext
+        .split(|&b| b == b'\n')
+        .take_while(|line| !line.starts_with(b"---"));
+    for line in header {
+        if let Some(rest) = line.strip_prefix(b"-> ")
+            && let Some(kind) = rest.split(|&b| b == b' ').next()
+            // age adds random decoy stanzas so parsers tolerate unknown ones.
+            && !kind.ends_with(b"-grease")
+        {
+            let kind = match kind {
+                b"mlkem768x25519" => "post-quantum age key",
+                b"X25519" => "classic age key",
+                b"ssh-ed25519" => "SSH ed25519 key",
+                b"ssh-rsa" => "SSH RSA key",
+                b"scrypt" => "passphrase",
+                other => &String::from_utf8_lossy(other),
+            };
+            *kinds.entry(kind.to_string()).or_default() += 1;
+        }
+    }
+    if kinds.is_empty() {
+        return "keys of an unknown kind".into();
+    }
+    kinds
+        .iter()
+        .map(|(kind, n)| format!("{n} {kind}{}", if *n == 1 { "" } else { "s" }))
+        .collect::<Vec<_>>()
+        .join(" and ")
+}
+
+fn identities(config: &Config) -> Result<Vec<Box<dyn age::Identity + Send + Sync>>> {
+    let paths = identity_paths(config);
     if paths.is_empty() {
         bail!(
             "no memory identities: set memory.identities in {}",
@@ -341,9 +380,22 @@ pub fn encrypt(config: &Config, plaintext: &[u8]) -> Result<Vec<u8>> {
 pub fn decrypt(config: &Config, ciphertext: &[u8]) -> Result<Vec<u8>> {
     let identities = identities(config)?;
     let decryptor = age::Decryptor::new(ciphertext)?;
-    let mut reader = decryptor
-        .decrypt(identities.iter().map(|i| i.as_ref() as &dyn age::Identity))
-        .map_err(|e| anyhow!("cannot decrypt {BUNDLE} with the configured identities: {e}"))?;
+    let mut reader =
+        match decryptor.decrypt(identities.iter().map(|i| i.as_ref() as &dyn age::Identity)) {
+            Ok(reader) => reader,
+            Err(age::DecryptError::NoMatchingKeys) => bail!(
+                "none of your keys can open {BUNDLE}: it is encrypted to {}, and clawmux tried {}. \
+             Use the key the other machines use (memory.identities), or have one of them add \
+             your public key to memory.recipients and export again",
+                describe_recipients(ciphertext),
+                identity_paths(config)
+                    .iter()
+                    .map(|p| p.display().to_string())
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            ),
+            Err(e) => bail!("cannot decrypt {BUNDLE}: {e}"),
+        };
     let mut out = vec![];
     reader.read_to_end(&mut out)?;
     Ok(out)
@@ -464,20 +516,6 @@ fn write_bundle(config: &Config, repo: &Path, files: &Files) -> Result<()> {
     Ok(())
 }
 
-fn hostname() -> String {
-    fs::read_to_string("/etc/hostname")
-        .ok()
-        .map(|s| s.trim().to_string())
-        .filter(|s| !s.is_empty())
-        .or_else(|| {
-            Command::new("hostname")
-                .output()
-                .ok()
-                .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
-        })
-        .unwrap_or_else(|| "unknown host".into())
-}
-
 /// Commit if anything changed; whether it did.
 fn commit(repo: &Path, action: &str) -> Result<bool> {
     git(repo, &["add", "--", BUNDLE, NOTE])?;
@@ -490,7 +528,7 @@ fn commit(repo: &Path, action: &str) -> Result<bool> {
             "commit",
             "--quiet",
             "-m",
-            &format!("{NAME} memory {action} from {}", hostname()),
+            &format!("{NAME} memory {action}"),
         ],
     )?;
     Ok(true)
@@ -966,6 +1004,12 @@ mod tests {
         let sealed = encrypt(&config, secret).unwrap();
         assert!(!sealed.windows(8).any(|w| w == b"remember"));
         assert_eq!(decrypt(&config, &sealed).unwrap(), secret);
+
+        let other = age::pq::Identity::generate();
+        fs::write(&key_file, other.to_string().expose_secret()).unwrap();
+        let err = decrypt(&config, &sealed).unwrap_err().to_string();
+        assert!(err.contains("encrypted to 1 post-quantum age key"), "{err}");
+        assert!(err.contains("age.key"), "{err}");
     }
 
     #[test]
