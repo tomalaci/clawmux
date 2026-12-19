@@ -11,35 +11,6 @@ keywords = ["claude", "tmux", "agents", "cli", "sessions"]
 categories = ["command-line-utilities", "development-tools"]
 exclude = ["/.github", "/.ai", "flake.nix", "flake.lock"]
 
-# Linux packages built by the release workflow (cargo-deb, cargo-generate-rpm)
-# from the static musl binary.
-[package.metadata.deb]
-maintainer = "Tomass Lacis <tomass@tomalaci.com>"
-section = "utils"
-depends = "tmux"
-extended-description = "Runs Claude Code sessions in tmux, starts Claude again in the same conversation when it exits, resumes every session with one command (for example at boot), types messages between sessions, and exports and imports their memory."
-assets = [
-    ["target/release/clawmux", "usr/bin/", "755"],
-    ["README.md", "usr/share/doc/clawmux/", "644"],
-    ["LICENSE", "usr/share/doc/clawmux/copyright", "644"],
-]
-
-[package.metadata.generate-rpm]
-assets = [
-    { source = "target/release/clawmux", dest = "/usr/bin/clawmux", mode = "755" },
-    { source = "README.md", dest = "/usr/share/doc/clawmux/README.md", mode = "644", doc = true },
-    { source = "LICENSE", dest = "/usr/share/licenses/clawmux/LICENSE", mode = "644" },
-]
-
-[package.metadata.generate-rpm.requires]
-tmux = "*"
-
-# cargo binstall downloads the release archive instead of compiling.
-[package.metadata.binstall]
-pkg-url = "{ repo }/releases/download/v{ version }/{ name }-{ version }-{ target }{ archive-suffix }"
-bin-dir = "{ name }-{ version }-{ target }/{ bin }{ binary-ext }"
-pkg-fmt = "tgz"
-
 [dependencies]
 anyhow = "1.0.105"
 chrono = "0.4.46"
