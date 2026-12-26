@@ -524,7 +524,7 @@ pub fn cmd_restart(name: Option<&str>, group: Option<&str>, notify: bool) -> Res
         }
         if text.len() > shown {
             print!("{}", &text[shown..]);
-            std::io::stdout().flush()?;
+            let _ = std::io::stdout().flush();
             shown = text.len();
         }
         if let Some(status) = status {

@@ -254,6 +254,52 @@ fn session_lifecycle_send_and_messages() {
     assert!(out.contains("resumed beta"), "{out}");
 }
 
+/// `clawmux ... | head`: the reader is gone before the output is written.
+#[test]
+fn a_closed_pipe_is_not_a_crash() {
+    use std::os::unix::process::ExitStatusExt;
+    if !have("tmux") || !have("python3") {
+        eprintln!("skipped: needs tmux and python3");
+        return;
+    }
+    let env = Env::new("pipe");
+    let work = env.root.join("work");
+    fs::create_dir_all(&work).unwrap();
+    let work = work.to_string_lossy().into_owned();
+    env.ok(&["create", "alpha", "-g", "test", &work]);
+    env.wait_for(&["list"], "running");
+
+    let into_closed_pipe = |args: &[&str]| {
+        let (reader, writer) = std::io::pipe().unwrap();
+        drop(reader);
+        let out = env
+            .command(&env.home)
+            .args(args)
+            .stdout(writer)
+            .output()
+            .unwrap();
+        let stderr = String::from_utf8_lossy(&out.stderr).into_owned();
+        assert_eq!(stderr, "", "clawmux {args:?}");
+        out.status
+    };
+
+    // Commands that only print end at the closed pipe (SIGPIPE is 13).
+    for args in [
+        &["list"][..],
+        &["describe", "alpha"],
+        &["describe", "alpha", "--json"],
+        &["config"],
+    ] {
+        assert_eq!(into_closed_pipe(args).signal(), Some(13), "{args:?}");
+    }
+
+    // Commands that change something finish their work.
+    assert!(into_closed_pipe(&["restart", "alpha"]).success());
+    env.wait_for(&["list"], "running");
+    assert!(into_closed_pipe(&["stop", "alpha"]).success());
+    assert!(env.ok(&["list"]).contains("stopped"));
+}
+
 #[test]
 fn messages_follow_prints_new_ones() {
     if !have("tmux") || !have("python3") {

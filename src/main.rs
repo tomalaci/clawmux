@@ -1,5 +1,22 @@
 //! clawmux: long-lived Claude Code sessions in tmux.
 
+// std's print macros panic when the reader of a pipe has gone (`| head`).
+// These replace them in every module below and drop the output instead, so a
+// command that changes something finishes its work. Commands that only print
+// end at the closed pipe: see `Cmd::only_prints`.
+macro_rules! print {
+    ($($arg:tt)*) => {{
+        let _ = std::io::Write::write_fmt(&mut std::io::stdout(), format_args!($($arg)*));
+    }};
+}
+macro_rules! println {
+    ($($arg:tt)*) => {{
+        let mut out = std::io::stdout().lock();
+        let _ = std::io::Write::write_fmt(&mut out, format_args!($($arg)*));
+        let _ = std::io::Write::write_all(&mut out, b"\n");
+    }};
+}
+
 mod claude;
 mod config;
 mod id;
@@ -223,6 +240,23 @@ enum MemoryCmd {
     },
 }
 
+impl Cmd {
+    /// Whether the command changes nothing, so it may be killed mid-output.
+    fn only_prints(&self) -> bool {
+        matches!(
+            self,
+            Cmd::Status { .. }
+                | Cmd::Describe { .. }
+                | Cmd::List { .. }
+                | Cmd::Root
+                | Cmd::Messages { .. }
+                | Cmd::Tail { .. }
+                | Cmd::Config
+                | Cmd::Memory(MemoryCmd::List { .. })
+        )
+    }
+}
+
 fn needs_tmux() -> Result<()> {
     if claude::which("tmux").is_none() {
         bail!("tmux is not installed");
@@ -259,6 +293,13 @@ fn memory(config: &Config, command: MemoryCmd) -> Result<()> {
 
 fn run() -> Result<()> {
     let cli = Cli::parse();
+    if cli.command.only_prints() {
+        // Rust ignores SIGPIPE. With the default action back, the command ends
+        // quietly when its reader does, as `cat` does (also `messages -f`).
+        unsafe {
+            libc::signal(libc::SIGPIPE, libc::SIG_DFL);
+        }
+    }
     let config = Config::load()?;
     match cli.command {
         Cmd::Memory(command) => return memory(&config, command),
